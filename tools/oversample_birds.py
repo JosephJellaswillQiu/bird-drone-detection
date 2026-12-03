@@ -27,8 +27,10 @@ def main(argv=None) -> int:
     data_root = Path(args.data_root).resolve()
     meta = read_csv(data_root / "processed" / "meta.csv")
     train = [m for m in meta if m["split"] == "train"]
-    bird = [m["image"] for m in train if int(m["n_bird"]) > 0]
-    base = [m["image"] for m in train]
+    # 清单里必须写绝对路径：Ultralytics 读 .txt 时按原样使用，不会拼 data.yaml 的 path。
+    # 之前这里写的是相对路径，训练直接报 "ignoring corrupt image"，一张图都读不到。
+    base = [(data_root / m["image"]).as_posix() for m in train]
+    bird = [(data_root / m["image"]).as_posix() for m in train if int(m["n_bird"]) > 0]
 
     if not bird:
         raise SystemExit("train 里没有含鸟图像，E1 无从谈起：先补鸟类数据")

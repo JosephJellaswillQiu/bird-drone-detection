@@ -47,15 +47,17 @@ def preds_from_jsonl(path: Path) -> dict[str, list[dict]]:
     return out
 
 
-def preds_from_model(weights, keys, data_root, imgsz=640, device="0", conf=0.001):
+def preds_from_model(weights, keys, data_root, imgsz=640, device="0", conf=0.001, half=None):
     from ultralytics import YOLO
 
     model = YOLO(str(weights))
     out: dict[str, list[dict]] = {}
     srcs = [str(data_root / k) for k in keys]
     log(f"[infer] {len(srcs)} 张，imgsz={imgsz} device={device}")
+    if half is None:
+        half = str(device) != "cpu"   # CPU 上 half 会直接报错
     results = model.predict(srcs, imgsz=imgsz, conf=conf, iou=0.7, device=device,
-                            stream=True, verbose=False, half=True)
+                            stream=True, verbose=False, half=half, batch=1)
     for key, r in zip(keys, results):
         dets = []
         boxes = getattr(r, "boxes", None)

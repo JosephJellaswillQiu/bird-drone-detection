@@ -153,12 +153,11 @@ def main(argv=None) -> int:
         write_yolo_label(out / "labels" / f"{stem}.txt", norm)
         made += 1
 
-    rel = lambda p: p.relative_to(data_root).as_posix()  # noqa: E731
-    aug_lines = sorted(
-        (out / "images").glob("*"), key=lambda p: p.name
-    )
+    # 同 oversample：清单必须是绝对路径，否则 Ultralytics 按 CWD 去找图，全部读不到
+    aug_lines = sorted((out / "images").glob("*"), key=lambda p: p.name)
+    abs_lines = [p.as_posix() for p in aug_lines]
     base = (data_root / "processed" / "splits" / "train.txt").read_text(encoding="utf-8").splitlines()
-    all_lines = [ln for ln in base if ln.strip()] + [rel(p) for p in aug_lines]
+    all_lines = [ln for ln in base if ln.strip()] + abs_lines
     (data_root / "processed" / "splits" / "train_e2.txt").write_text(
         "\n".join(all_lines) + "\n", encoding="utf-8")
 
