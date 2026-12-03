@@ -103,6 +103,8 @@ def operating_point(rows, target):
 
 
 def plot(rows, out_png: Path):
+    from _plot import setup_cjk
+    setup_cjk()
     try:
         import matplotlib
         matplotlib.use("Agg")

@@ -69,6 +69,8 @@ def summarize(rows, meta):
 
 
 def plot(rows, meta, out_png: Path) -> None:
+    from _plot import setup_cjk
+    setup_cjk()
     try:
         import matplotlib
         matplotlib.use("Agg")
@@ -109,10 +111,17 @@ def plot(rows, meta, out_png: Path) -> None:
     ax.set_title("训练集每图目标数")
 
     ax = axes[1][1]
-    seq = [len({m["seq"] for m in meta if m["split"] == s}) for s in splits]
-    ax.bar(splits, seq, color="#6a9c89")
-    ax.set_ylabel("序列数")
-    ax.set_title("各划分的视频/场景序列数")
+    # 原来这里画"各划分的序列数"，但这批数据没有序列元数据（每个划分都只有 1 个），
+    # 画出来全是 1，没有信息量。改成各类别的框数，能直接看出类别不平衡。
+    dn = [sum(1 for r in rows if r["split"] == s and r["cls"] == 0) for s in splits]
+    bd = [sum(1 for r in rows if r["split"] == s and r["cls"] == 1) for s in splits]
+    x = np.arange(len(splits))
+    ax.bar(x - 0.2, dn, 0.4, label="drone 框", color="#3b6fb6")
+    ax.bar(x + 0.2, bd, 0.4, label="bird 框", color="#c0504d")
+    ax.set_xticks(x, splits)
+    ax.set_ylabel("标注框数")
+    ax.set_title("各划分的类别框数")
+    ax.legend()
 
     fig.tight_layout()
     ensure_dir(out_png.parent)
