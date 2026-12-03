@@ -1,0 +1,15 @@
+# 换行符：Linux 上的 shell 脚本必须是 LF，否则 bash 会报语法错误
+* text=auto
+*.sh text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.ps1 text eol=crlf
+
+# 二进制
+*.jpg binary
+*.jpeg binary
+*.png binary
+*.pt binary
+*.zip binary

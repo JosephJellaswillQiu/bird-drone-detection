@@ -1,0 +1,12 @@
+# torch / torchvision 不写在这里：版本要跟服务器 CUDA 对齐，
+# 由 scripts/setup_env.sh 用官方索引单独安装。
+ultralytics>=8.2.0,<9
+numpy>=1.24
+pillow>=10.0
+pyyaml>=6.0
+matplotlib>=3.7
+pandas>=2.0
+tqdm>=4.66
+
+# 可选：实验 E10（SAHI 切片推理）
+# sahi>=0.11

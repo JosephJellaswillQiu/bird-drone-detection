@@ -1,0 +1,24 @@
+# 数据与实验产物不进版本库
+data/
+runs/
+logs/
+results/
+tests/_smoke/
+figures/
+
+# 环境与缓存
+.venv/
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+
+# 权重
+*.pt
+*.pth
+*.onnx
+*.engine
+
+# 部署包与临时报告
+*.tar.gz
+preflight_report.json
+.birddrone_project
