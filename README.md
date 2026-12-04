@@ -1,184 +1,174 @@
 # 鸟类与无人机干扰识别
 
-《深度学习实践》大作业 · 基础题 1。目标检测（`drone` / `bird` 两类），在 mAP 之外单独
-报告**虚警率 FAR**——对应题目里「干扰识别」的真实业务：不把鸟报成无人机。
+《深度学习实践》大作业 · 基础题 1 的实现。
 
-设计文档见工作区上级目录的 `鸟类与无人机干扰识别_实验设计与文档大纲_v1.docx`，
-本仓库是它的代码实现。
+低空安防场景里，雷达与无线电侦测分不清鸟和无人机。视觉模块的价值不在于「发现目标」，
+而在于**不把鸟报成无人机**。因此本项目把任务做为目标检测（`drone` / `bird` 两类），
+并在常规 mAP 之外单独定义了**图像级虚警率 FAR**，围绕它做评测。
+
+## 结果
+
+在 1,863 张真实测试图上（全部为去重后的独立图像）：
+
+| 实验 | 说明 | mAP@0.5 | mAP@0.5:0.95 | AP_drone | AP_bird | FAR |
+|---|---|---|---|---|---|---|
+| **E0** | YOLOv8n, 640（基线） | 0.9643 | 0.8038 | 0.701 | 0.906 | **0.26%** |
+| E1 | + 含鸟图像过采样 | 0.9639 | 0.8057 | 0.691 | 0.921 | 0.26% |
+| E3 | + P2 检测头（stride 4） | 0.9525 | 0.7694 | 0.667 | 0.872 | 1.43% |
+| E5 | 输入 1024 | 0.9595 | 0.7974 | 0.693 | 0.901 | 0.39% |
+| **E6** | YOLOv8s | **0.9695** | **0.8272** | **0.729** | **0.925** | 0.39% |
+
+> FAR 在 769 张纯鸟图像上统计，阈值取 0.05（95% 置信区间 ±0.36 个百分点）。
+
+**四组改进里有三组是负结果。** 这不是调参没调好：数据集的目标尺度偏大（归一化边长中位数约 0.33），
+边长小于 32 像素的目标只有 28 个、占全部标注的 0.5%，任何针对小目标的结构改进都缺少发挥空间。
+唯一稳定的提升来自模型容量。这个结论本身比刷高零点几个点更有信息量，详细分析见报告第 6 章。
+
+推理延迟（RTX 3090，batch=1，仅计前向）：
+
+| 后端 | 均值 | FPS |
+|---|---|---|
+| PyTorch GPU FP32 | 7.90 ms | 126.5 |
+| PyTorch GPU FP16 | 8.87 ms | 112.7 |
+| ONNX Runtime CPU | 48.60 ms | 20.6 |
+
+FP16 反而比 FP32 慢——模型只有 3.13 M 参数，类型转换开销盖过了算力收益。
 
 ## 目录结构
 
 ```
 birddrone/
 ├── configs/models/yolov8n-p2.yaml   P2 小目标检测头（实验 E3）
-├── tools/                           数据管线（全部可在无 GPU 机器上跑）
+├── tools/                           数据管线，全部可在无 GPU 机器上跑
 │   ├── convert_to_yolo.py           COCO / VOC / YOLO → 统一格式
-│   ├── dedup_and_split.py           感知哈希去重 + 按视频序列划分
+│   ├── dedup_and_split.py           感知哈希去重 + 按序列划分
 │   ├── data_stats.py                统计与四联图
 │   ├── make_birdonly.py             纯鸟子集（算 FAR 用）
 │   ├── oversample_birds.py          含鸟图像过采样（E1）
-│   ├── copypaste_small.py           小目标合成（E2）
-│   └── preflight.py                 上服务器后的环境自检
+│   ├── copypaste_small.py           小目标合成
+│   ├── collect_results.py           汇总 results/*.json 成一张表
+│   ├── draw_model_diagram.py        画模型结构示意图
+│   ├── scan_secrets.py              扫描仓库里的敏感信息
+│   └── preflight.py                 环境自检
 ├── src/
 │   ├── train.py                     训练（Ultralytics 包装）
 │   ├── eval_map.py                  mAP / 分类别 AP / 速度
-│   └── eval_far.py                  虚警率曲线与工作点
-├── scripts/
-│   ├── setup_env.sh                 建 .venv 装依赖（不动系统环境）
-│   ├── run_matrix.sh                批量跑实验，断点续跑
-│   ├── deploy.ps1                   本机 → 服务器上传（带防冲突检查）
-│   └── ssh_run.ps1                  在服务器项目目录里执行命令
+│   ├── eval_far.py                  虚警率曲线与工作点
+│   ├── find_failures.py             失败案例挖掘
+│   └── export_onnx.py               ONNX 导出与三档测速
+├── scripts/                         环境安装、批量实验、数据导入
 ├── tests/smoke_test.py              合成数据全链路自测（无需 GPU）
-└── THIRD_PARTY.md                   第三方代码/权重/数据集引用声明
+└── docs/DEPLOY_gpu-node.md          某台 GPU 服务器的部署实录
 ```
 
-## 一、部署到服务器（独立目录，互不干扰）
+## 快速开始
 
-本项目在服务器上的一切都收在自己的目录里：虚拟环境是 `.venv/`、数据是 `data/`、
-训练产物是 `runs/`，不写 `~/.bashrc`、不装系统级包、不动别人的 conda 环境。
+### 1. 环境
 
-```powershell
-# 在你本机（Windows）项目根目录执行
-# Windows PowerShell 5.1 若报「禁止运行脚本」，就是执行策略拦的，加 -ExecutionPolicy Bypass 即可：
-powershell -ExecutionPolicy Bypass -File scripts\deploy.ps1 -Server 用户名@服务器IP -RemoteRoot "~/birddrone_2026"
-
-# 装了 PowerShell 7+ 的话也可以：
-pwsh scripts\deploy.ps1 -Server 用户名@服务器IP -RemoteRoot '~/birddrone_2026'
-
-# 只看会做什么、不真的连服务器：
-powershell -ExecutionPolicy Bypass -File scripts\deploy.ps1 -Server x@y -DryRun
-```
-
-> 两个脚本都存成 **UTF-8 with BOM**。Windows PowerShell 5.1 会把无 BOM 的 UTF-8 当 GBK 解析，
-> 中文注释和引号会被嚼烂导致语法错误——改这两个文件时请保持 BOM。
-
-`deploy.ps1` 会先检查远端目录：**非空且没有 `.birddrone_project` 标记就中止**，所以不会
-覆盖你之前放进去的别的项目。要换目录就改 `-RemoteRoot`。
-
-服务器上首次准备：
+不碰系统 Python，全部装在项目内的 `.venv`：
 
 ```bash
-ssh 用户名@服务器IP
-cd ~/birddrone_2026
-bash scripts/setup_env.sh          # 建 .venv 装 torch + ultralytics
+bash scripts/setup_env.sh
 source .venv/bin/activate
 python tools/preflight.py --data-root data
 ```
 
-`preflight.py` 会把 GPU 型号、torch/CUDA 版本、数据集规模、P2 配置能否加载一次报完，
-并写成 `preflight_report.json`——文档「实验环境」一节直接引用它即可。
+`preflight.py` 会一次性报出 GPU 型号、torch/CUDA 版本、数据集规模、P2 配置能否加载，
+并写成 `preflight_report.json`。
 
-> CUDA 版本不匹配时：`TORCH_CUDA=cu118 bash scripts/setup_env.sh`（可选 cu118 / cu121 / cu124）。
-
-## 二、数据准备
-
-把四个来源解压到 `data/raw/<名字>/` 下，然后按实际格式转换。三条命令对应三种格式：
+若机器上已有可用的 torch，可以复用它、只补装 ultralytics（省掉 848 MB 下载）：
 
 ```bash
-# 1) 已经是 YOLO 格式的（Roboflow 导出的通常就是）
-python tools/convert_to_yolo.py --src-format yolo \
-  --src data/raw/roboflow --images data/raw/roboflow/images \
-  --labels data/raw/roboflow/labels --src-names bird,drone \
-  --out data/stage/roboflow
-
-# 2) COCO json 的（BirDrone 常见）
-python tools/convert_to_yolo.py --src-format coco \
-  --src data/raw/birddrone --images data/raw/birddrone/images \
-  --ann data/raw/birddrone/annotations.json --out data/stage/birddrone
-
-# 3) Pascal VOC 的
-python tools/convert_to_yolo.py --src-format voc \
-  --src data/raw/avss2021 --images data/raw/avss2021/JPEGImages \
-  --ann data/raw/avss2021/Annotations --out data/stage/avss2021 \
-  --seq-regex '^(?P<seq>.+?)_\d+$'
+BASE_PYTHON=/path/to/env/bin/python SYSTEM_SITE_PACKAGES=1 SKIP_TORCH=1 \
+PIP_INDEX=https://mirror.sjtu.edu.cn/pypi/web/simple bash scripts/setup_env.sh
 ```
 
-> `--src-names` 是**原始数据集**的类别顺序，不是我们的顺序。我们的顺序固定为
-> `0: drone, 1: bird`，脚本会自动重映射，转完看一眼每个 stage 的 `index.csv` 对不对。
+### 2. 数据
 
-然后一次跑完剩下的步骤：
+使用 Kaggle 公开数据集 [Bird vs Drone](https://www.kaggle.com/datasets/stealthknight/bird-vs-drone)
+（20,925 张 640×640，MIT 许可）。下载后放到 `data/raw/kaggle_bvbd.zip`，然后：
 
 ```bash
-# 跨源去重 + 按序列划分（--stages 的顺序就是去重时的保留优先级）
-python tools/dedup_and_split.py --data-root data \
-  --stages data/stage/avss2021 data/stage/birddrone data/stage/roboflow \
-  --dedup-threshold 4 --seed 0
-
-python tools/data_stats.py --data-root data --plot     # 出四联图
-python tools/make_birdonly.py --data-root data         # 纯鸟子集，算 FAR
-python tools/oversample_birds.py --data-root data --factor 2   # E1 的数据
-python tools/copypaste_small.py --data-root data --per-image 2 --seed 0  # E2 的数据
+bash scripts/import_bvbd.sh
 ```
 
-产物在 `data/processed/`：`meta.csv`、`splits/`、`data.yaml`、`report.json`、`stats/`。
+这一个脚本会解压、转换三个官方划分、去重、重新划分、出统计图、构造纯鸟子集与过采样清单。
 
-**去重有个安全阀**：删除比例超过 25% 会直接中止。纯天空背景会让感知哈希大量碰撞，
-真遇到就先把 `--dedup-threshold` 降到 2~3，或加 `--dedup-threshold -1` 跳过，别硬跑。
+**这份数据的标注有三处坑，脚本里都处理了**：
 
-## 三、训练与实验
+1. **类别下标不可信** —— 几乎所有标注行的类别都是 0，类别实际由文件名前缀编码
+   （`BT`/`DTR`/`BV`… 中 B 开头是鸟、D 开头是无人机）。转换时用 `--class-from-prefix B:bird,D:drone`。
+2. **检测框与分割多边形混用** —— 11,604 个文件里两种格式混在同一文件，共 20,952 个标注中
+   近四成是多边形。`read_yolo_label()` 兼容两种，多边形取外接矩形。
+3. **文件名含空格与括号**（`BT (1).jpg`）—— Ultralytics 读 `.txt` 清单时按空白切分会切错，
+   转换阶段统一下划线化。
+
+### 3. 数据泄漏审计
+
+**这是数据处理中最值得记的一点。** 按官方划分直接训练时测试集有 889 张，用感知哈希去重后只剩
+**67 张**；单独对 valid+test 去重，2,623 张删掉 2,301 张（**87.7%**）。这两批是从视频抽的帧，
+同一画面反复出现。在这批数据上报 mAP 会显著高估，很多公开结果偏高的原因可能就在这。
+
+本项目不沿用官方划分，改为全量去重（删 11.0%）后按 8:1:1 重切：
+
+| 阶段 | 图像数 | drone 框 | bird 框 |
+|---|---|---|---|
+| 原始导入 | 20,929 | 41,793 | 24,832 |
+| 去重后 | 18,628 | — | — |
+| train | 14,902 | 28,395 | 19,117 |
+| val | 1,863 | 3,503 | 2,392 |
+| test | 1,863 | 3,474 | 2,425 |
+| 纯鸟子集 | 769 | 0 | 2,425 |
+
+### 4. 训练与评估
 
 ```bash
-bash scripts/run_matrix.sh              # 跑 E0–E3、E5–E8
-bash scripts/run_matrix.sh e0           # 只跑 E0
-bash scripts/run_matrix.sh e0 e1 eval   # 跑完顺便评估
+# 单个实验
+python src/train.py --data data/processed/data.yaml --model yolov8n.pt \
+    --imgsz 640 --batch 16 --epochs 100 --name e0_bvbd
+
+# 批量（已完成的会自动跳过）
+bash scripts/run_matrix.sh e0 e1 eval
+
+# 评估：mAP + 虚警率
+python src/eval_map.py --weights runs/e0_bvbd/weights/best.pt \
+    --data data/processed/data.yaml --split test --name e0_test --no-plots
+python src/eval_far.py --weights runs/e0_bvbd/weights/best.pt --name e0_far --plot
+
+# 汇总所有结果为一张表
+python tools/collect_results.py --md results/table.md
 ```
 
-已有 `runs/<name>/weights/best.pt` 的实验会自动跳过，中断后重跑只补没跑的。
-日志在 `logs/`，指标 JSON 在 `results/`。
-
-| 编号 | 实验 | 状态 |
-|---|---|---|
-| E0 | YOLOv8n baseline, 640 | ✅ 就绪 |
-| E1 | + 含鸟图像过采样 | ✅ 就绪 |
-| E2 | + 小目标 copy-paste 合成 | ✅ 就绪 |
-| E3 | + P2 检测头（batch 减半） | ✅ 配置就绪，先用 preflight 确认能加载 |
-| E4 | + 二级复核（crop 分类器降虚警） | ⏳ 待实现 |
-| E5 | 输入 1024 | ✅ 就绪 |
-| E6 | YOLOv8s | ✅ 就绪 |
-| E7 | YOLO11n | ✅ 就绪 |
-| E8 | RT-DETR-l | ✅ 就绪 |
-| E9 | Faster R-CNN (ResNet50-FPN) | ⏳ 待实现（需独立 torchvision 训练脚本） |
-| E10 | SAHI 切片推理 | ⏳ 待实现（仅推理期） |
-
-E3 的 P2 头在 640 输入下特征图是 160×160，显存和耗时都明显上升，所以脚本里 batch 自动
-降到 8。如果 preflight 报 P2 配置 `BAD`，E3 就改成 `--imgsz 1024` 做小目标对照，主线不受影响。
-
-## 四、评估
-
-```bash
-# mAP、分类别 AP、速度
-python src/eval_map.py --weights runs/e0_baseline/weights/best.pt \
-    --data data/processed/data.yaml --split test --name e0_test
-
-# 虚警率（在纯鸟子集上）
-python src/eval_far.py --weights runs/e0_baseline/weights/best.pt --name e0_far --plot
-```
-
-`eval_far.py` 输出 `results/<name>.csv`（阈值 → FAR、鸟检出率）和 `_summary.json`
-（含 95% 置信区间与工作点）。**工作点取的是满足 FAR 约束的最低阈值**——阈值再往上抬
-FAR 确实还会降，但鸟也就全漏了，那不是可用的工作点。
+`eval_far.py` 输出阈值扫描曲线与工作点。**工作点取满足 FAR 约束的最低阈值**——
+阈值再往上抬 FAR 确实还会降，但鸟也就全漏了，那不是可用的工作点。
 
 没有 GPU 也能复算：`--preds preds.jsonl` 直接读离线预测。
 
-## 五、本地自测（不需要 GPU）
+### 5. 本地自测
 
 ```bash
 python tests/smoke_test.py
 ```
 
-它会合成 35 张小图（含 3 张人为的近重复），把转换 → 去重 → 划分 → 统计 → 纯鸟子集 →
-copy-paste → FAR 计算整条链路跑一遍并断言结果。改完任何数据工具都应该先跑它。
+合成 35 张小图（含 3 张人为的近重复），把转换 → 去重 → 划分 → 统计 → 纯鸟子集 →
+copy-paste → FAR 计算整条链路跑一遍并断言结果。改完任何数据工具都应先跑它。
 
-## 六、还没做的
+## 未完成的工作
 
-- **E4 二级复核**：检测框裁剪 → MobileNetV3 二分类 → 分数融合。属于第二阶段，等 E0–E3 出数再上。
-- **E9 Faster R-CNN**：Ultralytics 不支持，需要单独写 torchvision 训练循环。
-- **E10 SAHI**：装 `sahi` 后只改推理，不改训练，性价比最高，时间紧就优先补这个。
+这三项在计划里、但最终没有做，原因写在这里：
 
-## 七、约定
+- **E4 二级复核**（检测框裁剪 → MobileNetV3 二分类 → 分数融合）：设计初衷是降虚警，
+  但基线 FAR 已经只有 0.26%、测试集上按 0.25 阈值筛出的虚警图像数为 0，没有优化空间。
+- **E9 Faster R-CNN**：需要单独写 torchvision 训练循环。在 E3/E5 两组「结构改进无效」的
+  结果出来后，再补一个两阶段基线对结论的增量有限，优先级被排到最后。
+- **E10 SAHI 切片推理**：针对小目标。同样受制于小目标样本只占 0.5%，预期收益很低。
 
-- 类别顺序固定 `0: drone, 1: bird`，全仓库唯一真源是 `tools/_common.py` 的 `CLASSES`。
-- CSV 里的路径一律是相对 `data/` 的 POSIX 路径，仓库从 Windows 拷到 Linux 不用改。
-- `data.yaml` 里的 `path` 是**生成时的绝对路径**，换机器后重新跑一次
-  `dedup_and_split.py`（或手动改一行）即可。
-- 引用与许可见 `THIRD_PARTY.md`。Ultralytics 是 AGPL-3.0，文档里必须写明来源。
+如果换到真实空域视频数据（目标只有几十像素），这三项的价值会显著上升，届时应当补做。
+
+## 约定
+
+- 类别顺序固定 `0: drone`、`1: bird`，唯一真源是 `tools/_common.py` 的 `CLASSES`。
+- `meta.csv` 里的路径是相对 `data/` 的 POSIX 路径（可移植）；而 `splits/*.txt` 里必须是
+  **绝对路径**——Ultralytics 读清单文件时按原样使用，不会拼接 `data.yaml` 里的 `path`。
+- 引用与许可见 `THIRD_PARTY.md`。Ultralytics 采用 AGPL-3.0，本项目仅调用其接口、未改源码；
+  模型配置文件的 head 部分为本项目改写。

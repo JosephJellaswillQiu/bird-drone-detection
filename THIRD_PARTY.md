@@ -18,12 +18,26 @@
 
 ## 2. 数据集
 
-| 数据集 | 用途 | 来源 | 备注 |
-|---|---|---|---|
-| Drone-vs-Bird Detection Challenge (AVSS 2021) | 主训练/测试 | 挑战赛官方发布 | 视频序列，可按序列划分 |
-| BirDrone | 补充（含鸟框） | IEEE DataPort, DOI 10.21227/ettb-0w28 | 2,617 无人机 / 353 鸟，类别极不平衡 |
-| Bird vs Drone (Kaggle) | 分类支线、鸟类裁剪源 | Kaggle | 图像级标签，无框 |
-| Roboflow Universe「bird or drone」系列 | 补充 | universe.roboflow.com | 逐项目核对许可，多为 CC BY 4.0 |
+实际使用（也是唯一使用的）数据集：
+
+| 数据集 | 用途 | 来源 | 许可 | 备注 |
+|---|---|---|---|---|
+| Bird vs Drone | 全部训练/验证/测试 | Kaggle，作者 stealthknight | **MIT** | 20,925 张 640×640，文件名前缀编码类别（BT/DT/BTR/DTR/BV/DV），标注混用检测框与分割多边形 |
+
+引用格式建议：
+> stealthknight (2025). Bird vs Drone [Dataset]. Kaggle. https://www.kaggle.com/datasets/stealthknight/bird-vs-drone
+
+评估过但**最终未使用**的数据集，一并记录以便追溯：
+
+| 数据集 | 未使用的原因 |
+|---|---|
+| Drone-vs-Bird Detection Challenge (AVSS 2021) | 数据经 Google Drive 分发，实验所在机器无法访问该站 |
+| BirDrone (IEEE DataPort) | 需提交申请表单后人工审批，时间上不可行 |
+| Roboflow Universe 系列 | 需要账号与 API Key；且各项目类别定义不统一 |
+| Kaggle 上若干 drone/bird 数据集 | 多为图像级分类标签，缺少检测框 |
+
+**数据不随仓库分发**。仓库只包含下载、转换与审计脚本，数据集由使用者自行获取并遵守各自的许可协议。
+本项目对数据集的改动（标注格式统一、类别重映射、去重、重新划分）均记录在 README 与 `data/processed/report.json` 中。
 
 **数据不随仓库分发**。仓库只包含下载与转换脚本，数据集由使用者自行获取并遵守各自的许可协议。
 
